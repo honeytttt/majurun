@@ -50,6 +50,9 @@ class _ActiveRunScreenState extends State<ActiveRunScreen> with TickerProviderSt
   BitmapDescriptor? _avatarMarker;       // current position (green border)
   BitmapDescriptor? _startMarker;        // start position (orange border)
   bool _isLiveSharing = false;
+  // Live location sharing is hidden until it is rebuilt: its link
+  // (majurun.app/live/...) has no page behind it. Flip to re-enable.
+  static const bool _liveShareEnabled = false;
 
   // Animations
   late AnimationController _pulseController;
@@ -221,6 +224,7 @@ class _ActiveRunScreenState extends State<ActiveRunScreen> with TickerProviderSt
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_liveShareEnabled) ...[
               Tooltip(
                 message: _isLiveSharing ? 'Stop live sharing' : 'Share live location',
                 child: GestureDetector(
@@ -242,6 +246,7 @@ class _ActiveRunScreenState extends State<ActiveRunScreen> with TickerProviderSt
                 ),
               ),
               const SizedBox(width: 8),
+              ],
               Tooltip(
                 message: runController.isVoiceEnabled
                     ? 'Mute voice coach (hold to customize)'
