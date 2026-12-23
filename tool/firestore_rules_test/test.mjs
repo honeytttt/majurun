@@ -1,7 +1,7 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, getDocs, query, where,
-  writeBatch, serverTimestamp, increment, runTransaction,
+  writeBatch, serverTimestamp, increment, runTransaction, deleteField,
 } from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 
@@ -98,6 +98,14 @@ for (const col of ['achievements', 'personalRecords', 'durationRecords', 'milest
   });
 }
 await t('unknown subcollection still denied', () => assertFails(setDoc(doc(db(A), 'users', A, 'randomStuff', 'x'), { v: 1 })));
+
+// ── Private profile (phone / dob / gender) ──────────────────────────────────
+console.log('Private profile');
+await t('owner writes settings/private', () => assertSucceeds(setDoc(doc(db(A), 'users', A, 'settings', 'private'), { phoneNumber: '+65 1234', dob: '1990-01-01', gender: 'm' })));
+await t('others cannot read settings/private', () => assertFails(getDoc(doc(db(B), 'users', A, 'settings', 'private'))));
+await t('owner reads settings/private', () => assertSucceeds(getDoc(doc(db(A), 'users', A, 'settings', 'private'))));
+await t('migration: owner removes email/phone/dob + sets profileComplete', () => assertSucceeds(updateDoc(doc(db(A), 'users', A), { email: deleteField(), phoneNumber: deleteField(), dob: deleteField(), gender: deleteField(), profileComplete: true })));
+await t('migration write cannot sneak in Pro', () => assertFails(updateDoc(doc(db(A), 'users', A), { email: deleteField(), isPro: true })));
 
 // ── Reports ─────────────────────────────────────────────────────────────────
 console.log('Reports');
