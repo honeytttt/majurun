@@ -43,10 +43,13 @@ class SentryService {
           defaultValue:
               'https://fd6f0d7d8b278ca1241b6f184fce9c98@o4511754017308672.ingest.de.sentry.io/4511754026549328',
         );
-        options.tracesSampleRate = kDebugMode ? 1.0 : 0.2;
-        options.profilesSampleRate = kDebugMode ? 1.0 : 0.1;
-        options.attachScreenshot = true;
-        options.attachViewHierarchy = true;
+        // Low sampling + no screenshots: screenshots can capture private
+        // messages or a home-route map, and attachments burn the free-plan
+        // quota (one view hierarchy alone was 442 KB).
+        options.tracesSampleRate = kDebugMode ? 1.0 : 0.05;
+        options.profilesSampleRate = kDebugMode ? 1.0 : 0.0;
+        options.attachScreenshot = false;
+        options.attachViewHierarchy = false;
         options.reportSilentFlutterErrors = true;
         options.enableAutoNativeBreadcrumbs = true;
         options.enableAutoPerformanceTracing = true;
