@@ -28,7 +28,7 @@ class RunHistoryScreen extends StatefulWidget {
   State<RunHistoryScreen> createState() => _RunHistoryScreenState();
 }
 
-class _RunHistoryScreenState extends State<RunHistoryScreen> {
+class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBindingObserver {
   static const int _pageSize = 50;
 
   // Pagination state
@@ -51,14 +51,18 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
   double? _yearTotalKm;
   int? _yearRunCount;
   double? _yearAvgKmPerActiveMonth;
+  // Every run ever saved — drives the ALL TIME summary header. Null until
+  // loaded; the header falls back to the loaded page meanwhile.
+  List<Map<String, dynamic>>? _allTimeRuns;
   // 'YYYY-MM-DD' → km that day — drives the heatmap calendar
   final Map<String, double> _heatmapData = {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await Future.wait([_loadFirstPage(), _fetchYearStats()]);
+      await Future.wait([_loadFirstPage(), _fetchYearStats(), _fetchAllTimeRuns()]);
       _autoSyncStravaOnce();
     });
   }
@@ -220,8 +224,54 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
     }
   }
 
+  /// Loads every run (summary fields only) so the header shows true
+  /// all-time totals instead of totals of whichever page is loaded.
+  Future<void> _fetchAllTimeRuns() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('training_history')
+          .get();
+      final runs = snap.docs.map((doc) {
+        final d = doc.data();
+        return <String, dynamic>{
+          'distance': (d['distanceKm'] as num?)?.toDouble() ?? 0.0,
+          'durationSeconds': d['durationSeconds'],
+          'calories': d['calories'],
+          'avgBpm': d['avgBpm'],
+          'date': d['completedAt'],
+          'pace': d['pace'],
+          'planTitle': d['planTitle'],
+        };
+      }).toList();
+      if (!mounted) return;
+      setState(() => _allTimeRuns = runs);
+    } catch (e) {
+      debugPrint('all-time stats fetch error: $e');
+    }
+  }
+
+  // Reload when the app returns to the foreground: imports/cleanups may have
+  // changed the history while this screen sat in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _refreshHistory();
+      _fetchYearStats();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   Future<void> _refreshHistory() async {
-    await _loadFirstPage();
+    await Future.wait([_loadFirstPage(), _fetchAllTimeRuns()]);
   }
 
 
@@ -822,7 +872,8 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
   }
 
   // ---------------- summary (kept) ----------------
-  Widget _buildSummaryHeader(List<Map<String, dynamic>> runs) {
+  Widget _buildSummaryHeader(List<Map<String, dynamic>> loadedRuns) {
+    final runs = _allTimeRuns ?? loadedRuns;
     final stats = _calculateStatsFromRuns(runs);
     final records = _getPersonalRecords(runs);
 
@@ -830,6 +881,31 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Text(
+                  'ALL TIME',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const Spacer(),
+                if (stats['since'] != null)
+                  Text(
+                    'since ${stats['since']}',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.45),
+                      fontSize: 11,
+                    ),
+                  ),
+              ],
+            ),
+          ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -845,24 +921,32 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
             ),
             child: Row(
               children: [
-                Expanded(child: _buildStatWhite('Distance', "${stats['totalKm'].toStringAsFixed(1)} km")),
+                Expanded(child: _buildStatWhite('Total distance', "${stats['totalKm'].toStringAsFixed(1)} km")),
                 Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
-                Expanded(child: _buildStatWhite('Time', stats['totalTime'])),
+                Expanded(child: _buildStatWhite('Total time', stats['totalTime'])),
                 Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
-                Expanded(child: _buildStatWhite('Avg Pace', stats['avgPace'])),
+                Expanded(child: _buildStatWhite('Average pace', "${stats['avgPace']} /km")),
               ],
             ),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _buildStatCard('Avg HR', "${stats['avgBpm']}", Icons.favorite, Colors.red)),
+              Expanded(child: _buildStatCard('Runs', "${stats['totalRuns']}", Icons.check_circle, Colors.green)),
               const SizedBox(width: 8),
-              Expanded(child: _buildStatCard('Streak', "${stats['streak']}", Icons.local_fire_department, Colors.orange)),
+              Expanded(child: _buildStatCard('Day streak', "${stats['streak']}", Icons.local_fire_department, Colors.orange)),
               const SizedBox(width: 8),
-              Expanded(child: _buildStatCard('Sessions', "${stats['totalRuns']}", Icons.check_circle, Colors.green)),
+              Expanded(child: _buildStatCard(
+                  'Avg heart rate',
+                  stats['avgBpm'] == 0 ? '--' : "${stats['avgBpm']} bpm",
+                  Icons.favorite,
+                  Colors.red)),
               const SizedBox(width: 8),
-              Expanded(child: _buildStatCard('Calories', "${stats['totalCalories']}", Icons.whatshot, Colors.deepOrange)),
+              Expanded(child: _buildStatCard(
+                  'Calories',
+                  NumberFormat.decimalPattern().format(stats['totalCalories']),
+                  Icons.whatshot,
+                  Colors.deepOrange)),
             ],
           ),
           const SizedBox(height: 12),
@@ -870,7 +954,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
             children: [
               Expanded(
                 child: _buildRecordCard(
-                  'Top Pace',
+                  'FASTEST PACE',
                   records['bestPace'] ?? '--:--',
                   records['bestPaceDate'] ?? '',
                   Icons.flash_on,
@@ -880,7 +964,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: _buildRecordCard(
-                  'Longest Distance',
+                  'LONGEST RUN',
                   records['longestDistance'] ?? '-- km',
                   records['longestDate'] ?? '',
                   Icons.star,
@@ -928,7 +1012,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               Icon(Icons.calendar_today, size: 14, color: Colors.teal.shade700),
               const SizedBox(width: 6),
               Text(
-                '$year AT A GLANCE',
+                '$year SO FAR',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -954,7 +1038,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               Expanded(
                 child: _buildYearStatCell(
                   loading ? '--' : '${totalKm.toStringAsFixed(0)} km',
-                  'Year Total',
+                  'Distance',
                   Icons.route,
                   Colors.teal,
                 ),
@@ -963,7 +1047,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               Expanded(
                 child: _buildYearStatCell(
                   loading ? '--' : '${avgKm.toStringAsFixed(1)} km',
-                  'Avg / Month',
+                  'Avg per active month',
                   Icons.show_chart,
                   Colors.teal.shade700,
                 ),
@@ -972,7 +1056,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               Expanded(
                 child: _buildYearStatCell(
                   loading ? '--' : '$runCount',
-                  'Year Runs',
+                  'Runs',
                   Icons.check_circle_outline,
                   Colors.teal,
                 ),
@@ -1016,19 +1100,6 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
       thisMonday.year, thisMonday.month, thisMonday.day,
     ).subtract(const Duration(days: (weeks - 1) * 7));
 
-    // Current streak — count consecutive days going back from today
-    int streak = 0;
-    var check = DateTime(today.year, today.month, today.day);
-    while (true) {
-      final k = '${check.year}-${check.month.toString().padLeft(2, '0')}-${check.day.toString().padLeft(2, '0')}';
-      if ((_heatmapData[k] ?? 0) > 0) {
-        streak++;
-        check = check.subtract(const Duration(days: 1));
-      } else {
-        break;
-      }
-    }
-
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       decoration: BoxDecoration(
@@ -1045,7 +1116,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
               const Icon(Icons.local_fire_department, size: 14, color: Color(0xFFFF6D00)),
               const SizedBox(width: 6),
               Text(
-                'ACTIVITY',
+                'LAST $weeks WEEKS',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -1053,26 +1124,6 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
                   letterSpacing: 0.8,
                 ),
               ),
-              const Spacer(),
-              if (streak > 0) ...[
-                Text(
-                  '$streak',
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF00E676),
-                    height: 1,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'day streak',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 10),
@@ -1335,7 +1386,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
     if (runs.isEmpty) {
       return {
         'totalKm': 0.0,
-        'totalTime': '0:00',
+        'totalTime': '0m',
         'avgPace': '0:00',
         'avgBpm': 0,
         'streak': 0,
@@ -1372,8 +1423,8 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
     final seconds = totalSeconds % 60;
 
     final totalTime = hours > 0
-        ? "$hours:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}"
-        : "$minutes:${seconds.toString().padLeft(2, '0')}";
+        ? '${hours}h ${minutes}m'
+        : '${minutes}m ${seconds}s';
 
     String avgPace = '0:00';
     if (totalKm > 0 && totalSeconds > 0) {
@@ -1385,23 +1436,28 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
 
     final avgBpm = bpmCount > 0 ? (totalBpm / bpmCount).round() : 0;
 
+    // Streak = consecutive calendar days with a run, ending today (or
+    // yesterday, so it doesn't drop to 0 before today's run). Several runs
+    // on one day count once.
+    final runDays = runs.map((r) {
+      final d = _parseDate(r['date']);
+      return DateTime(d.year, d.month, d.day);
+    }).toSet();
     final now = DateTime.now();
+    var day = DateTime(now.year, now.month, now.day);
+    if (!runDays.contains(day)) day = day.subtract(const Duration(days: 1));
     int streak = 0;
-
-    final sortedRuns = List<Map<String, dynamic>>.from(runs)
-      ..sort((a, b) => _parseDate(b['date']).compareTo(_parseDate(a['date'])));
-
-    for (int i = 0; i < sortedRuns.length; i++) {
-      final runDate = _parseDate(sortedRuns[i]['date']);
-      final daysDiff = now.difference(runDate).inDays;
-      if (daysDiff <= i + 1) {
-        streak = i + 1;
-      } else {
-        break;
-      }
+    while (runDays.contains(day)) {
+      streak++;
+      day = DateTime(day.year, day.month, day.day - 1);
     }
 
+    final firstRun = runs
+        .map((r) => _parseDate(r['date']))
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+
     return {
+      'since': DateFormat('MMM yyyy').format(firstRun),
       'totalKm': totalKm,
       'totalTime': totalTime,
       'avgPace': avgPace,
