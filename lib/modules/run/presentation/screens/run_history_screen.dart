@@ -881,31 +881,6 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Text(
-                  'ALL TIME',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                const Spacer(),
-                if (stats['since'] != null)
-                  Text(
-                    'since ${stats['since']}',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.45),
-                      fontSize: 11,
-                    ),
-                  ),
-              ],
-            ),
-          ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -919,13 +894,41 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
                 ),
               ],
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _buildStatWhite('Total distance', "${stats['totalKm'].toStringAsFixed(1)} km")),
-                Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
-                Expanded(child: _buildStatWhite('Total time', stats['totalTime'])),
-                Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
-                Expanded(child: _buildStatWhite('Average pace', "${stats['avgPace']} /km")),
+                // Title, styled like the "<year> AT A GLANCE" card below.
+                Row(
+                  children: [
+                    const Icon(Icons.all_inclusive, size: 14, color: Colors.white),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'ALL-TIME TOTALS',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (stats['since'] != null)
+                      Text(
+                        'every run since ${stats['since']}',
+                        style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.85)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(child: _buildStatWhite('Total distance', "${stats['totalKm'].toStringAsFixed(1)} km")),
+                    Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
+                    Expanded(child: _buildStatWhite('Total time', stats['totalTime'])),
+                    Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.3)),
+                    Expanded(child: _buildStatWhite('Average pace', "${stats['avgPace']} /km")),
+                  ],
+                ),
               ],
             ),
           ),
@@ -1012,7 +1015,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
               Icon(Icons.calendar_today, size: 14, color: Colors.teal.shade700),
               const SizedBox(width: 6),
               Text(
-                '$year SO FAR',
+                '$year AT A GLANCE',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
