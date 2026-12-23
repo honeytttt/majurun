@@ -217,10 +217,10 @@ class HealthSyncService {
     }
   }
 
-  bool _isRunningWorkout(String type) {
-    final runningTypes = ['running', 'walking', 'hiking', 'run', 'walk', 'outdoor_run', 'indoor_run', 'treadmill'];
-    return runningTypes.any((t) => type.toLowerCase().contains(t));
-  }
+  /// Runs only: RUNNING and RUNNING_TREADMILL. Walks, hikes and walking
+  /// treadmill sessions are not imported (they inflated run totals).
+  static bool _isRunningWorkout(String type) =>
+      type.toLowerCase().startsWith('running');
 
   Future<bool> _saveToFirebase(String uid, String workoutId, Map<String, dynamic> data) async {
     // Skip runs that originated from MajuRun itself (synced to Health Connect and back)
@@ -361,6 +361,40 @@ class HealthSyncService {
   }
 
   static const String _duplicateCleanupKey = 'health_duplicate_cleanup_v1';
+  static const String _nonRunCleanupKey = 'health_non_run_cleanup_v1';
+
+  /// Deletes imports of walks/hikes made before imports became runs-only.
+  /// Old imports don't record the workout type, so it's read back from
+  /// Apple Health / Health Connect: an import's id is `ext_<workout start
+  /// ms>`, so each non-running workout maps to exactly one doc. Only
+  /// unshared `ext_` imports are deleted; the workouts stay in Health.
+  /// Reading never shows a permission prompt. Throws on failure so the
+  /// caller can retry later. Returns the number removed.
+  Future<int> removeImportedNonRuns({required int days}) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return 0;
+    final now = DateTime.now();
+    final points = await _health.getHealthDataFromTypes(
+      types: [HealthDataType.WORKOUT],
+      startTime: now.subtract(Duration(days: days)),
+      endTime: now,
+    );
+    final history = _firestore.collection('users').doc(uid).collection('training_history');
+    var removed = 0;
+    for (final point in points) {
+      final value = point.value;
+      if (value is! WorkoutHealthValue) continue;
+      if (_isRunningWorkout(value.workoutActivityType.name)) continue;
+      final ref = history.doc('ext_${point.dateFrom.millisecondsSinceEpoch}');
+      final data = (await ref.get()).data();
+      if (data == null || data['isExternal'] != true || data['shared'] == true) continue;
+      await ref.delete();
+      removed++;
+    }
+    if (removed > 0) await UserStatsService().recalculateAndSyncStats(uid);
+    debugPrint('🧹 Removed $removed imported non-run workout(s)');
+    return removed;
+  }
 
   /// Deletes imported Apple Health / Health Connect copies (`ext_` docs) of
   /// runs that were ALSO recorded in MajuRun (pre-263 imports only checked
@@ -495,6 +529,17 @@ class HealthSyncService {
       if (prefs.getBool(_duplicateCleanupKey) != true) {
         await removeImportedDuplicates(days: 400);
         await prefs.setBool(_duplicateCleanupKey, true);
+      }
+
+      // One-time: remove walks/hikes imported before imports became
+      // runs-only. Failure (no Health access yet) just retries next resume.
+      if (prefs.getBool(_nonRunCleanupKey) != true) {
+        try {
+          await removeImportedNonRuns(days: 400);
+          await prefs.setBool(_nonRunCleanupKey, true);
+        } catch (e) {
+          debugPrint('⚠️ non-run cleanup skipped: $e');
+        }
       }
 
       // Debounce: skip if we synced within the last 30 minutes.
