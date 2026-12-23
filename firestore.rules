@@ -39,13 +39,17 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && ((isOwner(userId) && noProOnCreate()) || isAdmin());
       allow update: if isAuthenticated() && ((isOwner(userId) && noProEscalation()) || isAdmin());
-      allow delete: if isAdmin();
+      // Owner may delete their own profile (in-app account deletion).
+      allow delete: if isOwner(userId) || isAdmin();
 
       // followers/{followerId} — the follower document represents followerId following userId.
       // Only the follower themselves may add/remove their own record.
       match /followers/{followerId} {
         allow read: if isAuthenticated();
         allow write: if isOwner(followerId);
+        // The account owner may also clear their own followers list
+        // (account deletion).
+        allow delete: if isOwner(userId);
       }
 
       // following/{followingId} — only the account owner manages who they follow.
@@ -55,7 +59,7 @@ service cloud.firestore {
       }
 
       match /training_history/{historyId} {
-        allow read: if isAuthenticated();
+        allow read: if isOwner(userId) || isAdmin();
         allow write: if isOwner(userId) || isAdmin();
       }
 
@@ -64,12 +68,12 @@ service cloud.firestore {
       }
 
       match /routes/{routeId} {
-        allow read: if isAuthenticated();
+        allow read: if isOwner(userId) || isAdmin();
         allow write: if isOwner(userId) || isAdmin();
       }
 
       match /shoes/{shoeId} {
-        allow read: if isAuthenticated();
+        allow read: if isOwner(userId) || isAdmin();
         allow write: if isOwner(userId) || isAdmin();
       }
 
@@ -78,7 +82,7 @@ service cloud.firestore {
       }
 
       match /goals/{goalId} {
-        allow read: if isAuthenticated();
+        allow read: if isOwner(userId) || isAdmin();
         allow write: if isOwner(userId) || isAdmin();
       }
 
@@ -95,12 +99,29 @@ service cloud.firestore {
       }
 
       match /runHistory/{runId} {
-        allow read: if isAuthenticated();
+        allow read: if isOwner(userId) || isAdmin();
         allow write: if isOwner(userId) || isAdmin();
       }
 
       match /settings/{settingId} {
         allow read, write: if isOwner(userId) || isAdmin();
+      }
+
+      // Private per-user app data (achievements, records, game stats,
+      // challenge progress, ratings, club index). Owner-only.
+      match /{privateCol}/{docId} {
+        allow read, write: if privateCol in ['achievements', 'personalRecords',
+            'durationRecords', 'milestones', 'puzzleStats', 'triviaStats',
+            'completedChallenges', 'joinedChallenges', 'segmentPRs', 'routeRatings']
+          && (isOwner(userId) || isAdmin());
+      }
+
+      // users/{uid}/clubs/{clubId} — reverse index of clubs the user is in.
+      // A club owner deleting the club also removes members' index entries.
+      match /clubs/{clubId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+        allow delete: if isAuthenticated() &&
+          get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerId == request.auth.uid;
       }
     }
 
@@ -143,6 +164,10 @@ service cloud.firestore {
 
         allow update, delete: if isAuthenticated() &&
           (resource.data.userId == request.auth.uid || isAdmin());
+        // The post's owner may remove comments on their own post
+        // (also needed when they delete their account).
+        allow delete: if isAuthenticated() &&
+          get(/databases/$(database)/documents/posts/$(postId)).data.userId == request.auth.uid;
       }
     }
 
@@ -190,6 +215,9 @@ service cloud.firestore {
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
         allow update, delete: if isAuthenticated() &&
           resource.data.senderId == request.auth.uid;
+        // A participant may delete the whole thread (account deletion).
+        allow delete: if isAuthenticated() &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
       }
     }
 
@@ -205,6 +233,15 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && isAdmin();
       allow delete: if isAdmin();
+
+      // One entry per user, written by that user after a run.
+      match /leaderboard/{entryUid} {
+        allow read: if isAuthenticated();
+        allow create, update: if isOwner(entryUid) &&
+          request.resource.data.keys().hasOnly(['value', 'updatedAt']) &&
+          request.resource.data.value is number;
+        allow delete: if isOwner(entryUid) || isAdmin();
+      }
     }
 
     // ─── Contact messages ─────────────────────────────────────────────────────
@@ -222,5 +259,125 @@ service cloud.firestore {
         request.resource.data.message.size() <= 2000;
       allow read, delete: if isAdmin();
     }
+    // ─── Reports (post / user / message) ──────────────────────────────────────
+    // Users file reports; only admins read or act on them.
+    match /reports/{reportId} {
+      allow create: if isAuthenticated() &&
+        request.resource.data.reporterId == request.auth.uid &&
+        request.resource.data.type in ['post', 'user', 'message'] &&
+        request.resource.data.reason is string &&
+        request.resource.data.reason.size() <= 500 &&
+        request.resource.data.status == 'pending';
+      allow read, update, delete: if isAdmin();
+    }
+
+    // ─── Clubs ────────────────────────────────────────────────────────────────
+    match /clubs/{clubId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.memberCount == 1 &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() <= 60;
+      // Owner edits anything but ownership; members may only move the
+      // counters (join/leave ±1, weekly km after a run).
+      allow update: if isAdmin() || (isAuthenticated() && (
+        (resource.data.ownerId == request.auth.uid &&
+         request.resource.data.ownerId == resource.data.ownerId) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount']) &&
+         request.resource.data.memberCount - resource.data.memberCount in [1, -1]) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weeklyKmTotal'])
+      ));
+      allow delete: if isAdmin() ||
+        (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      match /members/{memberId} {
+        allow read: if isAuthenticated();
+        // Join as 'member'; 'owner' only for the creator in the create batch.
+        allow create: if isOwner(memberId) &&
+          request.resource.data.userId == memberId &&
+          (request.resource.data.role == 'member' ||
+           (request.resource.data.role == 'owner' &&
+            getAfter(/databases/$(database)/documents/clubs/$(clubId)).data.ownerId == request.auth.uid));
+        allow update: if isOwner(memberId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weeklyKm']);
+        allow delete: if isOwner(memberId) || isAdmin() ||
+          (isAuthenticated() &&
+           get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerId == request.auth.uid);
+      }
+    }
+
+    // ─── Virtual races (admin-created) ────────────────────────────────────────
+    match /races/{raceId} {
+      allow read: if isAuthenticated();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantCount']) &&
+        request.resource.data.participantCount == resource.data.participantCount + 1);
+
+      match /entries/{entryUid} {
+        allow read: if isAuthenticated();
+        allow create, update: if isOwner(entryUid) &&
+          request.resource.data.bestTimeSeconds is int &&
+          request.resource.data.bestTimeSeconds >= 0;
+        allow delete: if isOwner(entryUid) || isAdmin();
+      }
+    }
+
+    // ─── Segments (admin-created) ─────────────────────────────────────────────
+    match /segments/{segmentId} {
+      allow read: if isAuthenticated();
+      allow create, delete: if isAdmin();
+      // Runners may only move the stats/record fields after an effort.
+      allow update: if isAdmin() || (isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'effortCount', 'recordSeconds', 'recordHolderUid', 'recordHolderName',
+          'totalAttempts', 'uniqueRunners', 'averageTime',
+          'bestTime', 'bestTimeUserId', 'bestTimeDate']));
+
+      match /efforts/{effortUid} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(effortUid) || isAdmin();
+      }
+
+      match /attempts/{attemptId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          request.resource.data.userId == request.auth.uid;
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // ─── Public routes (shared on purpose by their creator) ───────────────────
+    match /routes/{routeId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.creatorId == request.auth.uid;
+      allow update: if isAdmin() || (isAuthenticated() && (
+        resource.data.creatorId == request.auth.uid ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['useCount']) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'ratingCount'])
+      ));
+      // resource == null: deleteRoute() also deletes the public copy of a
+      // private route, which doesn't exist — allow that no-op.
+      allow delete: if isAdmin() || (isAuthenticated() &&
+        (resource == null || resource.data.creatorId == request.auth.uid));
+    }
+
+    // ─── Legacy / location data: owner may read and delete only ───────────────
+    // (account deletion and data export). No client creates: `runs` is a legacy
+    // write, and live tracking / SOS are disabled in the app.
+    match /runs/{runId} {
+      allow read, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+    match /liveTracking/{sessionId} {
+      allow read, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+    match /sosAlerts/{alertId} {
+      allow read, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    // dailyContent intentionally has NO rule (denied): enabling it would let
+    // the app auto-post daily content from a random user's account.
   }
 }
