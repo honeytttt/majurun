@@ -24,6 +24,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _isLoading = false;
+  // X sign-in isn't implemented; a greyed-out "Coming soon" button on the
+  // first screen every new user sees looks unfinished. Flip to show it.
+  static const bool _showXSignIn = false;
   bool _obscurePassword = true;
 
   Future<void> _openTermsAndConditions() async {
@@ -417,6 +420,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         : () => _handleSocialAuth(authRepo.signInWithApple),
                                   ),
                                 ],
+                                if (_showXSignIn) ...[
                                 const SizedBox(width: 12),
                                 Tooltip(
                                   message: 'Coming soon',
@@ -430,6 +434,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     onTap: null,
                                   ),
                                 ),
+                                ],
                               ],
                             ),
 
