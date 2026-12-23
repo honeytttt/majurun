@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:majurun/core/theme/app_effects.dart';
+import 'package:majurun/core/utils/run_dedupe.dart';
 import 'package:majurun/core/widgets/shimmer_loader.dart';
 import 'package:intl/intl.dart';
 import 'package:majurun/modules/run/controllers/run_controller.dart';
@@ -105,13 +106,23 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
     final page = await controller.getRunHistoryPage(pageSize: _pageSize);
     if (!mounted) return;
     setState(() {
-      _runs = page;
+      _runs = _withoutDuplicateImports(page);
       _hasMore = page.length == _pageSize;
       _lastRunDate = page.isNotEmpty ? page.last['date'] as DateTime? : null;
       _initialLoading = false;
     });
     _fetchMonthlyTotals(_extractMonthKeys(page));
   }
+
+  // Hide Health/Strava copies of runs also recorded in MajuRun (same day,
+  // distance within 15%). See RunDedupe.
+  List<Map<String, dynamic>> _withoutDuplicateImports(List<Map<String, dynamic>> runs) =>
+      RunDedupe.withoutDuplicateImports(
+        runs,
+        isImport: (r) => r['isExternal'] == true,
+        date: (r) => RunDedupe.toDate(r['date']),
+        km: (r) => (r['distance'] as num?)?.toDouble() ?? 0,
+      );
 
   Future<void> _loadMoreRuns() async {
     if (_isLoadingMore || !_hasMore || !mounted) return;
@@ -120,7 +131,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
     final page = await controller.getRunHistoryPage(pageSize: _pageSize, before: _lastRunDate);
     if (!mounted) return;
     setState(() {
-      _runs.addAll(page);
+      _runs = _withoutDuplicateImports([..._runs, ...page]);
       _hasMore = page.length == _pageSize;
       _lastRunDate = page.isNotEmpty ? page.last['date'] as DateTime? : _lastRunDate;
       _isLoadingMore = false;
@@ -163,7 +174,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
             .get();
         double total = 0.0;
         int cals = 0;
-        for (final doc in snap.docs) {
+        for (final doc in RunDedupe.withoutDuplicateImportDocs(snap.docs, (d) => d.data())) {
           total += (doc.data()['distanceKm'] as num?)?.toDouble() ?? 0.0;
           cals += (doc.data()['calories'] as num?)?.toInt() ?? 0;
         }
@@ -196,7 +207,8 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
       double totalKm = 0.0;
       final Set<String> activeMonths = {};
       final Map<String, double> heatmap = {};
-      for (final doc in snap.docs) {
+      final docs = RunDedupe.withoutDuplicateImportDocs(snap.docs, (d) => d.data());
+      for (final doc in docs) {
         final d = doc.data();
         final km = (d['distanceKm'] as num?)?.toDouble() ?? 0.0;
         totalKm += km;
@@ -217,7 +229,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
       if (!mounted) return;
       setState(() {
         _yearTotalKm = totalKm;
-        _yearRunCount = snap.docs.length;
+        _yearRunCount = docs.length;
         _yearAvgKmPerActiveMonth =
             activeMonths.isEmpty ? 0.0 : totalKm / activeMonths.length;
         _heatmapData
@@ -240,7 +252,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
           .doc(uid)
           .collection('training_history')
           .get();
-      final runs = snap.docs.map((doc) {
+      final runs = RunDedupe.withoutDuplicateImportDocs(snap.docs, (d) => d.data()).map((doc) {
         final d = doc.data();
         return <String, dynamic>{
           'distance': (d['distanceKm'] as num?)?.toDouble() ?? 0.0,

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:majurun/core/utils/run_dedupe.dart';
 
 class UserStatsService {
   final FirebaseFirestore _db;
@@ -179,10 +180,12 @@ class UserStatsService {
       double totalKm = 0;
       int totalSeconds = 0;
       int totalCalories = 0;
-      int totalRuns = snapshot.docs.length;
+      // Health/Strava copies of MajuRun runs don't count twice.
+      final docs = RunDedupe.withoutDuplicateImportDocs(snapshot.docs, (d) => d.data());
+      int totalRuns = docs.length;
       double longestRunKm = 0;
 
-      for (final doc in snapshot.docs) {
+      for (final doc in docs) {
         final d = doc.data();
         final km = (d['distanceKm'] as num?)?.toDouble() ?? 0.0;
         totalKm       += km;
