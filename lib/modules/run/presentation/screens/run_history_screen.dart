@@ -51,6 +51,9 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
   double? _yearTotalKm;
   int? _yearRunCount;
   double? _yearAvgKmPerActiveMonth;
+  // Every run ever saved — drives the ALL TIME summary header. Null until
+  // loaded; the header falls back to the loaded page meanwhile.
+  List<Map<String, dynamic>>? _allTimeRuns;
   // 'YYYY-MM-DD' → km that day — drives the heatmap calendar
   final Map<String, double> _heatmapData = {};
 
@@ -58,7 +61,7 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await Future.wait([_loadFirstPage(), _fetchYearStats()]);
+      await Future.wait([_loadFirstPage(), _fetchYearStats(), _fetchAllTimeRuns()]);
       _autoSyncStravaOnce();
     });
   }
@@ -220,8 +223,38 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
     }
   }
 
+  /// Loads every run (summary fields only) so the header shows true
+  /// all-time totals instead of totals of whichever page is loaded.
+  Future<void> _fetchAllTimeRuns() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('training_history')
+          .get();
+      final runs = snap.docs.map((doc) {
+        final d = doc.data();
+        return <String, dynamic>{
+          'distance': (d['distanceKm'] as num?)?.toDouble() ?? 0.0,
+          'durationSeconds': d['durationSeconds'],
+          'calories': d['calories'],
+          'avgBpm': d['avgBpm'],
+          'date': d['completedAt'],
+          'pace': d['pace'],
+          'planTitle': d['planTitle'],
+        };
+      }).toList();
+      if (!mounted) return;
+      setState(() => _allTimeRuns = runs);
+    } catch (e) {
+      debugPrint('all-time stats fetch error: $e');
+    }
+  }
+
   Future<void> _refreshHistory() async {
-    await _loadFirstPage();
+    await Future.wait([_loadFirstPage(), _fetchAllTimeRuns()]);
   }
 
 
@@ -822,7 +855,8 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
   }
 
   // ---------------- summary (kept) ----------------
-  Widget _buildSummaryHeader(List<Map<String, dynamic>> runs) {
+  Widget _buildSummaryHeader(List<Map<String, dynamic>> loadedRuns) {
+    final runs = _allTimeRuns ?? loadedRuns;
     final stats = _calculateStatsFromRuns(runs);
     final records = _getPersonalRecords(runs);
 
@@ -830,6 +864,21 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'ALL TIME',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.6),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+          ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -1385,20 +1434,20 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> {
 
     final avgBpm = bpmCount > 0 ? (totalBpm / bpmCount).round() : 0;
 
+    // Streak = consecutive calendar days with a run, ending today (or
+    // yesterday, so it doesn't drop to 0 before today's run). Several runs
+    // on one day count once.
+    final runDays = runs.map((r) {
+      final d = _parseDate(r['date']);
+      return DateTime(d.year, d.month, d.day);
+    }).toSet();
     final now = DateTime.now();
+    var day = DateTime(now.year, now.month, now.day);
+    if (!runDays.contains(day)) day = day.subtract(const Duration(days: 1));
     int streak = 0;
-
-    final sortedRuns = List<Map<String, dynamic>>.from(runs)
-      ..sort((a, b) => _parseDate(b['date']).compareTo(_parseDate(a['date'])));
-
-    for (int i = 0; i < sortedRuns.length; i++) {
-      final runDate = _parseDate(sortedRuns[i]['date']);
-      final daysDiff = now.difference(runDate).inDays;
-      if (daysDiff <= i + 1) {
-        streak = i + 1;
-      } else {
-        break;
-      }
+    while (runDays.contains(day)) {
+      streak++;
+      day = DateTime(day.year, day.month, day.day - 1);
     }
 
     return {
