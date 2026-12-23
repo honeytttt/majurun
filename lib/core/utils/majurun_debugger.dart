@@ -86,7 +86,6 @@ class MajurunDebugger {
         // Create new document
         await _firestore.collection('users').doc(uid).set({
           'displayName': currentUser.displayName ?? currentUser.email?.split('@')[0] ?? 'Runner',
-          'email': currentUser.email ?? '',
           'photoUrl': currentUser.photoURL ?? '',
           'bio': '',
           'followersCount': 0,

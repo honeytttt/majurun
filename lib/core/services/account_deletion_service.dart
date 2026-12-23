@@ -148,10 +148,14 @@ class AccountDeletionService {
           .collection('users').doc(userId).collection('clubs').get();
       refs.addAll(clubsSnap.docs.map((d) => d.reference));
 
-      // 12. User notification settings
+      // 12. User notification settings + private profile (phone, dob, gender)
       refs.add(
         _firestore.collection('users').doc(userId)
             .collection('settings').doc('notifications'),
+      );
+      refs.add(
+        _firestore.collection('users').doc(userId)
+            .collection('settings').doc('private'),
       );
 
       // 13. Live tracking sessions (GPS data — privacy sensitive)

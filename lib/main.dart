@@ -32,6 +32,7 @@ import 'modules/auth/presentation/widgets/auth_wrapper.dart';
 import 'core/utils/user_counters_initializer.dart';
 import 'core/services/push_notification_service.dart';
 import 'core/services/health_sync_service.dart';
+import 'core/services/private_profile_service.dart';
 import 'core/services/background_location_service.dart';
 import 'modules/engagement/engagement_service.dart';
 import 'core/services/remote_logger.dart';
@@ -249,6 +250,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           PushNotificationService().scheduleDefaultNotifications();
           EngagementService.maybeRun(user.uid); // engagement addons — isolated
         });
+        // Move email/phone/dob/gender off the public profile (one-time per
+        // account; no-op afterwards). Best-effort, never blocks startup.
+        PrivateProfileService.migrateFromPublicProfile(user.uid);
         // The first Apple Health / Health Connect import (and its permission
         // sheet) now happens when the user first opens Run History, not on
         // sign-in — a brand-new user shouldn't face the Health sheet before

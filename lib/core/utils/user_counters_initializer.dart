@@ -174,7 +174,6 @@ class UserCountersInitializer {
       final currentUser = FirebaseAuth.instance.currentUser;
       await firestore.collection('users').doc(userId).set({
         'displayName': currentUser?.displayName ?? 'Runner',
-        'email': currentUser?.email ?? '',
         'photoUrl': currentUser?.photoURL ?? '',
         'bio': '',
         'followersCount': 0,

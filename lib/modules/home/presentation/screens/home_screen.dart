@@ -234,7 +234,6 @@ class _HomeScreenState extends State<HomeScreen> {
           'displayName': name,
           'bio': bio,
           'photoUrl': finalImageUrl ?? '',
-          'email': email,
         },
         SetOptions(merge: true),
       );

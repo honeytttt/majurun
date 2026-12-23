@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:majurun/modules/auth/domain/repositories/auth_repository.dart';
+import 'package:majurun/core/services/private_profile_service.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -85,16 +86,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
       final nicknameVal = _nickname.text.trim();
 
+      // Phone, date of birth and gender are private (owner-only doc);
+      // the public profile keeps only what other runners may see.
+      await PrivateProfileService.save(user.uid, {
+        if (_dob != null) 'dob': _dob!.toIso8601String(),
+        if (_gender != null) 'gender': _gender,
+        if (_phone.text.trim().isNotEmpty) 'phoneNumber': _phone.text.trim(),
+      });
+
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
         'firstName': firstName,
         'lastName': lastName,
         'displayName': _fullName.text.trim(),
         if (nicknameVal.isNotEmpty) 'nickname': nicknameVal,
-        'email': user.email ?? '',
         'photoUrl': user.photoURL ?? '',
-        if (_dob != null) 'dob': _dob!.toIso8601String(),
-        if (_gender != null) 'gender': _gender,
-        'phoneNumber': _phone.text.trim(),
         'profileComplete': true,
         'platform': kIsWeb ? 'web' : (Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'other')),
         'createdAt': FieldValue.serverTimestamp(),

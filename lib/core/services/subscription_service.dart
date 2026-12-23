@@ -56,12 +56,10 @@ class SubscriptionService {
       if (_auth.currentUser?.uid == userId) {
         return isAdminAsync();
       }
-      final doc = await _firestore.collection('users').doc(userId).get();
-      if (doc.exists) {
-        // Custom claim is not readable from Firestore, fall back to email field
-        final email = doc.data()?['email'] as String?;
-        return email == adminEmail;
-      }
+      // Another user's admin claim can't be read from the client, and the
+      // profile's 'email' field is user-editable (and no longer stored), so
+      // it must never grant admin.
+      return false;
     } catch (e) {
       debugPrint('Error checking admin status: $e');
     }
@@ -86,9 +84,10 @@ class SubscriptionService {
       if (doc.exists) {
         final data = doc.data()!;
 
-        // Check if admin
-        final email = data['email'] as String?;
-        if (email == adminEmail) return SubscriptionTier.pro;
+        // Admin: the VERIFIED sign-in email of the current user — never the
+        // profile doc's email field, which any user could set to the admin
+        // address to unlock Pro.
+        if (userId == _auth.currentUser?.uid && isAdmin()) return SubscriptionTier.pro;
 
         // Check subscription status
         final isPro = data['isPro'] as bool? ?? false;
@@ -136,8 +135,7 @@ class SubscriptionService {
           if (!doc.exists) return false;
           final data = doc.data()!;
 
-          final email = data['email'] as String?;
-          if (email == adminEmail) return true;
+          if (userId == _auth.currentUser?.uid && isAdmin()) return true;
 
           final isPro = data['isPro'] as bool? ?? false;
           if (!isPro) return false;

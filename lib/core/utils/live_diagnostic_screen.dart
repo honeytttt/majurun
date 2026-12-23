@@ -320,7 +320,6 @@ class LiveDiagnosticScreen extends StatelessWidget {
     try {
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
         'displayName': user.displayName ?? user.email?.split('@')[0] ?? 'Runner',
-        'email': user.email ?? '',
         'photoUrl': user.photoURL ?? '',
         'bio': '',
         'followersCount': 0,
@@ -355,7 +354,6 @@ class LiveDiagnosticScreen extends StatelessWidget {
       // Update/create document
       await FirebaseFirestore.instance.collection('users').doc(uid).set({
         'displayName': currentUser.displayName ?? currentUser.email?.split('@')[0] ?? 'Runner',
-        'email': currentUser.email ?? '',
         'photoUrl': currentUser.photoURL ?? '',
         'bio': '',
         'followersCount': followersSnapshot.docs.length,

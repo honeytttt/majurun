@@ -174,7 +174,6 @@ class FirebaseAuthImpl implements AuthRepository {
       if (!userDoc.exists) {
         // Minimal doc — OnboardingScreen will complete the profile (dob, gender, name)
         await _db.collection('users').doc(userCredential.user!.uid).set({
-          'email': userCredential.user!.email ?? '',
           'photoUrl': userCredential.user!.photoURL ?? '',
           'createdAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
@@ -216,7 +215,6 @@ class FirebaseAuthImpl implements AuthRepository {
           // here is recoverable on next sign-in without losing the authenticated session.
           try {
             await _db.collection('users').doc(userCredential.user!.uid).set({
-              'email': appleCredential.email ?? userCredential.user!.email ?? '',
               'displayName': displayName.isNotEmpty ? displayName : 'Runner',
               'photoUrl': '',
               'createdAt': FieldValue.serverTimestamp(),
@@ -263,7 +261,6 @@ class FirebaseAuthImpl implements AuthRepository {
           // Create new user document for Twitter sign-in
           await _db.collection('users').doc(userCredential.user!.uid).set({
             'displayName': userCredential.user!.displayName ?? 'Runner',
-            'email': userCredential.user!.email ?? '',
             'photoUrl': userCredential.user!.photoURL ?? '',
             'createdAt': FieldValue.serverTimestamp(),
             'workoutsCount': 0,

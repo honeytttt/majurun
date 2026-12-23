@@ -7,6 +7,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 
 import 'package:majurun/modules/profile/presentation/screens/profile_settings_screen.dart';
+import 'package:majurun/core/services/private_profile_service.dart';
 import 'package:majurun/core/services/storage_service.dart';
 import 'package:majurun/core/services/badge_service.dart';
 import 'package:majurun/core/utils/user_counters_initializer.dart';
@@ -62,10 +63,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
   File? _localAvatarFile; // optimistic: show the picked photo instantly
   // Cache the streak+activity future so it is created once, not on every rebuild.
   late final Future<Map<String, dynamic>> _streakFuture;
+  // Phone lives in the owner-only private doc, not the public profile.
+  String _privatePhone = '';
 
   @override
   void initState() {
     super.initState();
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (myUid != null) {
+      PrivateProfileService.load(myUid).then((p) {
+        if (mounted) setState(() => _privatePhone = (p['phoneNumber'] as String?) ?? '');
+      }).catchError((Object _) {});
+    }
     // Sync badges from run history when profile loads
     _syncBadges();
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -244,9 +253,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               await FirebaseFirestore.instance.collection('users').doc(currentUser.uid).update({
                 'location': newLocation,
                 'nickname': newNickname,
-                if (newPhone.isNotEmpty) 'phoneNumber': newPhone,
                 'updatedAt': FieldValue.serverTimestamp(),
               });
+              if (newPhone.isNotEmpty) {
+                await PrivateProfileService.save(currentUser.uid, {'phoneNumber': newPhone});
+                if (mounted) setState(() => _privatePhone = newPhone);
+              }
             }
 
             await widget.onSave(newName, newBio, uploadedImageUrl, newEmail);
@@ -457,7 +469,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           final email = (data['email'] ?? widget.currentEmail) as String;
           final location = (data['location'] as String?) ?? '';
           final nickname = (data['nickname'] as String?) ?? '';
-          final phoneNumber = (data['phoneNumber'] as String?) ?? '';
+          // Public-doc fallback only until this account's one-time migration runs.
+          final phoneNumber =
+              _privatePhone.isNotEmpty ? _privatePhone : ((data['phoneNumber'] as String?) ?? '');
           final createdAt = (data['createdAt'] as Timestamp?)?.toDate();
 
           final followersCount = (data['followersCount'] as int?) ?? 0;
