@@ -249,8 +249,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           PushNotificationService().scheduleDefaultNotifications();
           EngagementService.maybeRun(user.uid); // engagement addons — isolated
         });
-        // Auto-sync run history from health apps on first install (silent)
-        HealthSyncService().autoSyncOnFirstInstall();
+        // The first Apple Health / Health Connect import (and its permission
+        // sheet) now happens when the user first opens Run History, not on
+        // sign-in — a brand-new user shouldn't face the Health sheet before
+        // seeing the app. See RunHistoryScreen.initState.
         // Upload any runs saved offline while the device had no connectivity
         OfflineSyncService.start();
         // Set user ID for analytics, crash reporting, and Sentry

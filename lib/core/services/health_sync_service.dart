@@ -88,11 +88,37 @@ class HealthSyncService {
   /// Request health permissions
   Future<bool> requestPermissions() async {
     try {
-      return await _health.requestAuthorization(types);
+      final granted = await _health.requestAuthorization(types);
+      if (granted) await _markAccessRequested();
+      return granted;
     } catch (e) {
       debugPrint('Health permission request error: $e');
       return false;
     }
+  }
+
+  // iOS never reveals whether READ access was granted (hasPermissions is
+  // always null there), so resume sync used to stop on every iPhone. Once
+  // the user has answered the Health sheet, requesting again is silent, so
+  // "we already asked" is the right signal to sync in the background.
+  static const String _accessRequestedKey = 'health_access_requested_v1';
+
+  Future<void> _markAccessRequested() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_accessRequestedKey, true);
+    } catch (_) {}
+  }
+
+  /// True when a background sync can run without showing a permission
+  /// sheet. Android: the real permission state. iOS: the user has already
+  /// been asked (this build, or the first-install import of older builds).
+  Future<bool> _canSyncSilently(SharedPreferences prefs) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return (prefs.getBool(_accessRequestedKey) ?? false) ||
+          (prefs.getBool('health_auto_synced_v1') ?? false);
+    }
+    return hasPermissions();
   }
 
   /// Sync data with customizable date range
@@ -119,6 +145,7 @@ class HealthSyncService {
       bool hasPerms = await _health.hasPermissions(types) ?? false;
       if (!hasPerms) {
         hasPerms = await _health.requestAuthorization(types);
+        if (hasPerms) await _markAccessRequested();
       }
       if (!hasPerms) {
         if (!silent) debugPrint('Health permissions denied by user.');
@@ -470,8 +497,13 @@ class HealthSyncService {
   /// Shows a foreground progress notification so users know the app isn't frozen.
   Future<void> autoSyncOnFirstInstall() async {
     const key = 'health_auto_synced_v1';
+    const promptedKey = 'health_first_prompt_shown_v1';
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool(key) ?? false) return;
+    // Ask once. If declined, don't re-ask on every History visit — the
+    // "Import from apps" button is still there.
+    if (prefs.getBool(promptedKey) ?? false) return;
+    await prefs.setBool(promptedKey, true);
 
     final granted = await requestPermissions();
     if (!granted) return;
@@ -549,8 +581,7 @@ class HealthSyncService {
       if (bgPendingMs == 0 && nowMs - lastMs < 30 * 60 * 1000) return 0;
 
       // Only sync if permission already granted — do not prompt on resume.
-      final hasPerms = await hasPermissions();
-      if (!hasPerms) return 0;
+      if (!await _canSyncSilently(prefs)) return 0;
 
       final result = await syncData(days: 7, silent: true);
       await prefs.setInt(tsKey, nowMs);

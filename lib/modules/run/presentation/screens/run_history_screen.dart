@@ -64,6 +64,11 @@ class _RunHistoryScreenState extends State<RunHistoryScreen> with WidgetsBinding
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await Future.wait([_loadFirstPage(), _fetchYearStats(), _fetchAllTimeRuns()]);
       _autoSyncStravaOnce();
+      // One-time Health import (asks for Health access with context, here
+      // instead of at sign-in). No-op once it has run.
+      HealthSyncService().autoSyncOnFirstInstall().then((_) {
+        if (mounted) _refreshHistory();
+      });
     });
   }
 
